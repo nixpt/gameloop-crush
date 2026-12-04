@@ -1,0 +1,217 @@
+// gameloop — the pure core of a terminal game loop.
+//
+// Nothing in this file touches a clock, the screen or the keyboard: a
+// scheduler is a plain map, input is a plain map, and time is an argument.
+// That is what makes a game testable and replayable. The thin runner that
+// reads the clock and writes the screen lives in runner.crush.
+//
+//   let s = scheduler(16)                  // 60-ish ticks per second
+//   let step = advance(s, now_ms)          // how many updates, how long to sleep
+//   // for each update: state = step_game(game, state, action, 16)
+//
+// A game is a map of functions:
+//
+//   {"init": |opts| state,
+//    "update": |state, action, dt| state,
+//    "render": |state| "text to write"}
+//
+// update sees action "" when there was no input this frame, so an AI can play
+// the same game through the same door a player uses.
+
+// --- scheduler -------------------------------------------------------------
+
+// A fixed-timestep scheduler: the game advances in whole ticks of tick_ms, and
+// a slow frame is caught up rather than skipped (up to max_catchup ticks; past
+// that the clock resyncs, because a stall of ten seconds should not replay ten
+// seconds of missed moves).
+fn make_scheduler(tick_ms, last, started, ticks, frames, max_catchup, start) {
+    return {"tick": tick_ms, "last": last, "started": started, "ticks": ticks, "frames": frames, "max_catchup": max_catchup, "start": start}
+}
+
+pub fn scheduler(tick_ms) {
+    return make_scheduler(tick_ms, 0, false, 0, 0, 5, 0)
+}
+
+// A scheduler that catches up more (or less) than five ticks.
+pub fn with_catchup(s, max_catchup) {
+    return make_scheduler(s.tick, s.last, s.started, s.ticks, s.frames, max_catchup, s.start)
+}
+
+// How many updates are due at `now_ms`, and how long to sleep until the next
+// tick. The first call only starts the clock. A clock that goes backwards is
+// ignored.
+pub fn advance(s, now_ms) {
+    if not s.started {
+        let started = make_scheduler(s.tick, now_ms, true, 0, 0, s.max_catchup, now_ms)
+        return {"s": started, "updates": 0, "sleep_ms": s.tick, "behind": false}
+    }
+    let elapsed = now_ms - s.last
+    if elapsed < 0 {
+        return {"s": s, "updates": 0, "sleep_ms": s.tick, "behind": false}
+    }
+    let due = elapsed / s.tick
+    let updates = due
+    let next_last = s.last + due * s.tick
+    let behind = false
+    if due > s.max_catchup {
+        updates = s.max_catchup
+        next_last = now_ms
+        behind = true
+    }
+    let sleep = s.tick - (now_ms - next_last)
+    if sleep < 0 {
+        sleep = 0
+    }
+    let next = make_scheduler(s.tick, next_last, true, s.ticks + updates, s.frames, s.max_catchup, s.start)
+    return {"s": next, "updates": updates, "sleep_ms": sleep, "behind": behind}
+}
+
+// Count a rendered frame (updates and frames differ: a frame may run several
+// updates, and a paused game still draws).
+pub fn frame(s) {
+    let next = make_scheduler(s.tick, s.last, s.started, s.ticks, s.frames + 1, s.max_catchup, s.start)
+    return next
+}
+
+// Average updates per second since the clock started.
+pub fn fps(s) {
+    if not s.started or s.ticks == 0 {
+        return 0.0
+    }
+    let seconds = conv.to_float(s.last - s.start) / 1000.0
+    if seconds <= 0.0 {
+        return 0.0
+    }
+    return conv.to_float(s.ticks) / seconds
+}
+
+// --- key maps --------------------------------------------------------------
+
+// A key map is a map from a line to an action. Anything not in it is ignored.
+pub fn wasd() {
+    return {"w": "up", "a": "left", "s": "down", "d": "right", "q": "quit", "p": "pause"}
+}
+
+pub fn hjkl() {
+    return {"k": "up", "h": "left", "j": "down", "l": "right", "q": "quit", "p": "pause"}
+}
+
+// Arrows are words, because a pasted arrow key is an escape, not a line.
+pub fn arrows() {
+    return {"up": "up", "down": "down", "left": "left", "right": "right", "q": "quit", "p": "pause"}
+}
+
+// Several maps in one; later maps win on a shared key.
+pub fn combined(maps) {
+    let out = {}
+    for m in 0..len(maps) {
+        let map = maps[m]
+        let keys = collections.keys(map)
+        for i in 0..len(keys) {
+            out[keys[i]] = map[keys[i]]
+        }
+    }
+    return out
+}
+
+// The action a line names, or "" when it names nothing. Case and surrounding
+// space do not matter.
+pub fn parse_command(line, key_map) {
+    let key = str.to_lower(str.trim(line))
+    if key == "" {
+        return ""
+    }
+    let keys = collections.keys(key_map)
+    if collections.includes(keys, key) == 1 {
+        return key_map[key]
+    }
+    return ""
+}
+
+// --- input sources ---------------------------------------------------------
+
+// A scripted source: the lines a player (or a test) would have typed. When it
+// runs out it is done, unless it loops.
+pub fn scripted(lines) {
+    return {"kind": "script", "lines": lines, "pos": 0, "loop": false, "done": false}
+}
+
+pub fn scripted_loop(lines) {
+    return {"kind": "script", "lines": lines, "pos": 0, "loop": true, "done": false}
+}
+
+// No input at all: an AI game asks for a line every frame and gets "".
+pub fn none_source() {
+    return {"kind": "none", "lines": [], "pos": 0, "loop": true, "done": false}
+}
+
+// The next line and the source after it. `done` means there will never be
+// another line (a closed stdin, an exhausted script).
+pub fn next_input(src) {
+    if src.done {
+        return {"src": src, "line": "", "done": true}
+    }
+    if src.kind == "none" {
+        return {"src": src, "line": "", "done": false}
+    }
+    let lines = src.lines
+    if src.pos >= len(lines) {
+        if src.loop and len(lines) > 0 {
+            let wrapped = {"kind": src.kind, "lines": lines, "pos": 1, "loop": true, "done": false}
+            return {"src": wrapped, "line": lines[0], "done": false}
+        }
+        let spent = {"kind": src.kind, "lines": lines, "pos": src.pos, "loop": src.loop, "done": true}
+        return {"src": spent, "line": "", "done": true}
+    }
+    let after = {"kind": src.kind, "lines": lines, "pos": src.pos + 1, "loop": src.loop, "done": false}
+    return {"src": after, "line": lines[src.pos], "done": false}
+}
+
+// --- games and replay ------------------------------------------------------
+
+// One update. `game.update` is a closure in the game map, so bind it first
+// (a call straight off a map field is not supported).
+pub fn step_game(game, state, action, dt) {
+    let update = game.update
+    return update(state, action, dt)
+}
+
+pub fn render_game(game, state) {
+    let draw = game.render
+    return draw(state)
+}
+
+pub fn init_game(game, opts) {
+    let start = game.init
+    return start(opts)
+}
+
+// A recording: the action taken on each tick.
+pub fn recorder() {
+    return {"ticks": [], "actions": []}
+}
+
+pub fn record(rec, tick, action) {
+    rec.ticks.push(tick)
+    rec.actions.push(action)
+    return rec
+}
+
+pub fn recorded_actions(rec) {
+    return rec.actions
+}
+
+// Replay a recording through the same update function: same seed in the state,
+// same actions in, same state out.
+pub fn replay(game, state, actions, dt) {
+    let current = state
+    for i in 0..len(actions) {
+        current = step_game(game, current, actions[i], dt)
+    }
+    return current
+}
+
+// Everything the runner needs to know about a finished session.
+pub fn summary(s, rec, updates) {
+    return {"updates": updates, "ticks": s.ticks, "frames": s.frames, "fps": fps(s), "actions": len(rec.actions)}
+}

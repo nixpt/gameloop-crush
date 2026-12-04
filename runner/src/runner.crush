@@ -1,0 +1,156 @@
+// runner — the thin, impure half of the game loop.
+//
+// It owns the clock, the sleep, the writes and the line input; everything it
+// decides is delegated to gameloop. Two modes:
+//
+//   "animated"  advance by the fixed timestep and draw every frame, sleeping
+//               between ticks. Used by an AI or a self-playing game.
+//   "steps"     one input line per update, no sleeping. The only interactive
+//               mode there can be until Crush has single-key input
+//               (crush-ast#636), so every move is a line and Enter.
+//
+// The hooks in `opts` are closures, which is what makes the runner testable:
+// a test passes a fake clock, a wait that records, and a write that collects
+// strings, so run() is deterministic and instant.
+import gameloop { scheduler, with_catchup, advance, frame, next_input, parse_command, record, recorder, init_game, step_game, render_game, summary, none_source, wasd }
+
+// The sequences a terminal game should restore on the way out.
+pub fn show_cursor() {
+    return conv.chr(27) + "[?25h"
+}
+
+pub fn leave_alt_screen() {
+    return conv.chr(27) + "[?1049l"
+}
+
+pub fn restore_screen() {
+    return show_cursor() + leave_alt_screen()
+}
+
+// A line source: io.read_line() answers null at end of input, which ends the
+// game the same way an exhausted script does.
+pub fn line_source() {
+    return {"kind": "line", "lines": [], "pos": 0, "loop": false, "done": false}
+}
+
+fn default_opts() {
+    return {"tick_ms": 16, "mode": "animated", "source": none_source(), "key_map": wasd(), "max_updates": 0, "restore": true, "screen": false, "fast": false, "clock": || time.now_ms(), "wait": |ms| time.sleep(ms), "write": |text| io.write(text)}
+}
+
+fn opt(opts, key, fallback) {
+    if collections.includes(collections.keys(opts), key) == 1 {
+        return opts[key]
+    }
+    return fallback
+}
+
+// Merge the caller's options over the defaults.
+pub fn options(opts) {
+    let base = default_opts()
+    let keys = collections.keys(opts)
+    for i in 0..len(keys) {
+        base[keys[i]] = opts[keys[i]]
+    }
+    return base
+}
+
+// The next line for a run: from the source, or from stdin for a line source.
+fn take_line(src, read_line) {
+    if src.kind == "line" {
+        let text = read_line()
+        if conv.type_of(text) != "string" {
+            return {"src": src, "line": "", "done": true}
+        }
+        return {"src": src, "line": text, "done": false}
+    }
+    return next_input(src)
+}
+
+// Run a game. Returns the final state, the scheduler, the recording and a
+// summary; the caller owns the process, the runner only plays.
+pub fn run(game, opts) {
+    let o = options(opts)
+    let read_line = opt(o, "read_line", || io.read_line())
+    let clock = o.clock
+    let wait = o.wait
+    let write = o.write
+    let screen = o.restore
+    let screen_on = o.screen
+    let source = o.source
+    let key_map = o.key_map
+    let max_updates = o.max_updates
+    let mode = o.mode
+    let busy = o.fast
+
+    if screen_on {
+        write(conv.chr(27) + "[?1049h" + conv.chr(27) + "[?25l")
+    }
+
+    let state = init_game(game, o)
+    let s = scheduler(o.tick_ms)
+    let rec = recorder()
+    let updates = 0
+    let running = true
+    let paused = false
+    // An input waits for the next update: an animated frame that runs zero
+    // ticks must not swallow the key the player just pressed. The latest
+    // input wins while several are waiting.
+    let pending = ""
+
+    while running {
+        if max_updates > 0 and updates >= max_updates {
+            running = false
+        } else {
+            let input = take_line(source, read_line)
+            source = input.src
+            if input.done {
+                running = false
+            } else {
+                let action = parse_command(input.line, key_map)
+                if action == "quit" {
+                    running = false
+                } else if action == "pause" {
+                    paused = not paused
+                    if not paused {
+                        pending = ""
+                    }
+                } else if not paused {
+                    if action != "" {
+                        pending = action
+                    }
+                    let now = clock()
+                    let tick = advance(s, now)
+                    s = tick.s
+                    let batch = tick.updates
+                    if mode == "steps" and batch == 0 {
+                        batch = 1
+                    }
+                    let due = 0
+                    while due < batch {
+                        let used = ""
+                        if due == 0 {
+                            used = pending
+                        }
+                        state = step_game(game, state, used, o.tick_ms)
+                        record(rec, s.ticks, used)
+                        due = due + 1
+                    }
+                    if batch > 0 {
+                        pending = ""
+                    }
+                    updates = updates + batch
+                    s = frame(s)
+                    write(render_game(game, state))
+                    if not busy and tick.sleep_ms > 0 {
+                        wait(tick.sleep_ms)
+                    }
+                }
+            }
+        }
+    }
+
+    if screen {
+        write(restore_screen())
+    }
+    return {"state": state, "scheduler": s, "record": rec, "summary": summary(s, rec, updates)}
+}

@@ -1,0 +1,17 @@
+[capsule]
+name        = "runner"
+version     = "0.1.0"
+description = "The thin half of the gameloop loop: clock, sleep, writes, line input and the final screen restore, all behind hooks so a test can drive it with a fake clock."
+entry       = "src/runner.crush"
+language    = "crush"
+category    = "library"
+
+# The capabilities live inside the default hook closures, so a host only
+# grants them when it wants the default clock, sleep, writes and line input.
+[capabilities]
+required = []
+optional = ["time.now_ms", "time.sleep", "io.write", "io.read_line"]
+
+[[dependencies]]
+name = "gameloop"
+path = ".."

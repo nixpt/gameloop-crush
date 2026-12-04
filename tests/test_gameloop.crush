@@ -1,0 +1,300 @@
+import gameloop { scheduler, with_catchup, advance, frame, fps, wasd, hjkl, arrows, combined, parse_command, scripted, scripted_loop, none_source, next_input, recorder, record, recorded_actions, replay, step_game, render_game, init_game }
+import runner { run, restore_screen, line_source, options }
+import crush_test { suite_new, suite_test, suite_run, assert_eq, assert_true, assert_false, assert_approx, assert_contains }
+
+// --- test games ------------------------------------------------------------
+
+fn action_code(action) {
+    if action == "up" {
+        return "U"
+    }
+    if action == "down" {
+        return "D"
+    }
+    if action == "left" {
+        return "L"
+    }
+    if action == "right" {
+        return "R"
+    }
+    if action == "" {
+        return "."
+    }
+    return "?"
+}
+
+// A state that remembers every action it was given, plus the turn count.
+fn counter_game() {
+    return {"init": |opts| "", "update": |state, action, dt| state + action_code(action), "render": |state| "[" + state + "]"}
+}
+
+fn tick_game() {
+    return {"init": |opts| 0, "update": |state, action, dt| state + dt, "render": |state| conv.to_str(state)}
+}
+
+// --- hooks -----------------------------------------------------------------
+
+fn stepping_clock(step_ms) {
+    let t = [0]
+    return || {
+        t[0] = t[0] + step_ms
+        return t[0]
+    }
+}
+
+fn list_reader(lines, cursor) {
+    return || {
+        let at = cursor[0]
+        cursor[0] = at + 1
+        if at < len(lines) {
+            return lines[at]
+        }
+        return null
+    }
+}
+
+fn register_scheduler(s) {
+    suite_test(s, "the first advance only starts the clock", || {
+        let step = advance(scheduler(16), 100)
+        assert_eq(step.updates, 0, "no ticks yet")
+        assert_eq(step.sleep_ms, 16, "a full tick to wait")
+        assert_eq(step.s.started, true, "started")
+        assert_eq(step.s.start, 100, "the clock starts here")
+        assert_eq(step.s.last, 100, "and the last tick is now")
+    })
+
+    suite_test(s, "whole ticks become updates", || {
+        let started = advance(scheduler(16), 0).s
+        let half = advance(started, 5)
+        assert_eq(half.updates, 0, "5ms is not a tick")
+        assert_eq(half.sleep_ms, 11, "wait the rest of the tick")
+        let one = advance(started, 16)
+        assert_eq(one.updates, 1, "one tick")
+        assert_eq(one.sleep_ms, 16, "a tick that lands on time waits a whole tick for the next")
+        let two = advance(started, 33)
+        assert_eq(two.updates, 2, "two ticks")
+        assert_eq(two.sleep_ms, 15, "the next tick is 15ms away")
+        assert_eq(two.s.ticks, 2, "the counter follows")
+        assert_eq(two.behind, false, "nothing was skipped")
+    })
+
+    suite_test(s, "a long stall is capped, not replayed", || {
+        let started = advance(scheduler(16), 0).s
+        let stalled = advance(started, 1000)
+        assert_eq(stalled.updates, 5, "the default catch-up cap")
+        assert_eq(stalled.behind, true, "and it says so")
+        assert_eq(stalled.s.last, 1000, "the clock resyncs")
+        assert_eq(stalled.sleep_ms, 16, "and the next tick is a whole tick away")
+        let patient = with_catchup(started, 20)
+        assert_eq(advance(patient, 1000).updates, 20, "a configured cap")
+        let exact = advance(with_catchup(started, 1000), 320)
+        assert_eq(exact.updates, 20, "20 ticks in 320ms")
+        assert_eq(exact.s.last, 320, "up to date")
+        assert_eq(exact.behind, false, "nothing skipped")
+    })
+
+    suite_test(s, "a clock that goes backwards is ignored", || {
+        let started = advance(scheduler(16), 100).s
+        let back = advance(started, 50)
+        assert_eq(back.updates, 0, "no time travel")
+        assert_eq(back.s.last, 100, "the last tick stays")
+        assert_eq(back.s.ticks, 0, "and no ticks were counted")
+    })
+
+    suite_test(s, "frames and fps", || {
+        let s0 = advance(scheduler(10), 0).s
+        let s1 = advance(with_catchup(s0, 100), 1000).s
+        assert_eq(s1.ticks, 100, "100 ticks in a second")
+        assert_approx(fps(s1), 100.0, 0.5, "100 ticks per second")
+        let drawn = frame(s1)
+        assert_eq(drawn.frames, 1, "a frame counted")
+        assert_eq(drawn.ticks, 100, "frames do not touch ticks")
+        assert_eq(fps(scheduler(10)), 0.0, "an unstarted clock has no fps")
+    })
+}
+
+fn register_input(s) {
+    suite_test(s, "the key maps name the same actions", || {
+        assert_eq(parse_command("w", wasd()), "up", "wasd")
+        assert_eq(parse_command("d", wasd()), "right", "wasd")
+        assert_eq(parse_command("k", hjkl()), "up", "hjkl")
+        assert_eq(parse_command("l", hjkl()), "right", "hjkl")
+        assert_eq(parse_command("up", arrows()), "up", "an arrow word")
+        assert_eq(parse_command("left", arrows()), "left", "the other way")
+        assert_eq(parse_command("q", wasd()), "quit", "quit is in every map")
+        assert_eq(parse_command("p", hjkl()), "pause", "and so is pause")
+    })
+
+    suite_test(s, "parse_command trims, lowercases and ignores the rest", || {
+        let map = wasd()
+        assert_eq(parse_command("  W  ", map), "up", "case and space do not matter")
+        assert_eq(parse_command("x", map), "", "an unknown key names nothing")
+        assert_eq(parse_command("", map), "", "an empty line names nothing")
+        assert_eq(parse_command("w", {}), "", "an empty map has no answers")
+        assert_eq(parse_command("hit", {"hit": "action"}), "action", "a word can be a command")
+    })
+
+    suite_test(s, "combined maps stack, later wins", || {
+        let both = combined([wasd(), hjkl()])
+        assert_eq(parse_command("w", both), "up", "from wasd")
+        assert_eq(parse_command("j", both), "down", "from hjkl")
+        let override = combined([wasd(), {"w": "jump"}])
+        assert_eq(parse_command("w", override), "jump", "the later map wins")
+        assert_eq(parse_command("a", override), "left", "the rest survives")
+    })
+
+    suite_test(s, "a scripted source runs out, or loops", || {
+        let src = scripted(["w", "a"])
+        let one = next_input(src)
+        assert_eq(one.line, "w", "the first line")
+        assert_eq(one.done, false, "more to come")
+        let two = next_input(one.src)
+        assert_eq(two.line, "a", "the second line")
+        let three = next_input(two.src)
+        assert_eq(three.done, true, "the script is spent")
+        assert_eq(three.line, "", "with no line")
+        let again = next_input(three.src)
+        assert_eq(again.done, true, "and it stays spent")
+
+        let looping = scripted_loop(["w", "s"])
+        let a = next_input(looping)
+        let b = next_input(a.src)
+        let c = next_input(b.src)
+        assert_eq(c.line, "w", "the loop wraps")
+        assert_eq(c.done, false, "forever")
+        let empty = scripted_loop([])
+        assert_eq(next_input(empty).done, true, "an empty loop has nothing to repeat")
+    })
+
+    suite_test(s, "a none source never ends", || {
+        let src = none_source()
+        let first = next_input(src)
+        assert_eq(first.line, "", "no input")
+        assert_eq(first.done, false, "but not done")
+        let second = next_input(first.src)
+        assert_eq(second.done, false, "still running")
+    })
+}
+
+fn register_replay(s) {
+    suite_test(s, "a game is three functions", || {
+        let game = counter_game()
+        assert_eq(init_game(game, {}), "", "init")
+        assert_eq(step_game(game, "", "up", 16), "U", "one update")
+        assert_eq(render_game(game, "UL"), "[UL]", "render")
+        let slow = tick_game()
+        assert_eq(step_game(slow, 0, "", 25), 25, "dt reaches the game")
+    })
+
+    suite_test(s, "a recording replays to the same state", || {
+        let game = counter_game()
+        let rec = recorder()
+        record(rec, 1, "up")
+        record(rec, 2, "left")
+        record(rec, 3, "")
+        record(rec, 4, "down")
+        assert_eq(recorded_actions(rec), ["up", "left", "", "down"], "in order")
+        assert_eq(len(rec.ticks), 4, "one tick each")
+        let direct = step_game(game, "", "up", 16)
+        assert_eq(replay(game, "", recorded_actions(rec), 16), "UL.D", "the same as stepping")
+        assert_eq(replay(game, direct, ["left"], 16), "UL", "and from a mid-game state")
+        assert_eq(replay(game, "", [], 16), "", "an empty recording changes nothing")
+    })
+}
+
+fn register_runner(s) {
+    suite_test(s, "steps mode takes one line per move", || {
+        let out = []
+        let write = |text| {
+            out.push(text)
+        }
+        let cursor = [0]
+        let read = list_reader(["w", "s", "d"], cursor)
+        let result = run(counter_game(), {"mode": "steps", "source": line_source(), "read_line": read, "clock": stepping_clock(20), "write": write, "restore": false, "fast": true})
+        assert_eq(result.state, "UDR", "three moves in order")
+        assert_eq(len(out), 3, "one frame per move")
+        assert_eq(out[0], "[U]", "the first frame")
+        assert_eq(result.summary.updates, 3, "three updates")
+        assert_eq(result.summary.actions, 3, "and three actions recorded")
+    })
+
+    suite_test(s, "end of input ends the game", || {
+        let out = []
+        let write = |text| {
+            out.push(text)
+        }
+        let cursor = [0]
+        let read = list_reader(["w"], cursor)
+        let result = run(counter_game(), {"mode": "steps", "source": line_source(), "read_line": read, "clock": stepping_clock(20), "write": write, "restore": false, "fast": true})
+        assert_eq(result.state, "U", "the one move happened")
+        assert_eq(len(out), 1, "and then the reader answered null")
+    })
+
+    suite_test(s, "a quit action stops before the next update", || {
+        let out = []
+        let write = |text| {
+            out.push(text)
+        }
+        let result = run(counter_game(), {"mode": "steps", "source": scripted(["w", "q", "w"]), "clock": stepping_clock(20), "write": write, "restore": false, "fast": true})
+        assert_eq(result.state, "U", "the move before the quit")
+        assert_eq(len(out), 1, "and nothing after it")
+    })
+
+    suite_test(s, "animated mode follows the clock", || {
+        let out = []
+        let write = |text| {
+            out.push(text)
+        }
+        let waits = []
+        let wait = |ms| {
+            waits.push(ms)
+        }
+        let result = run(counter_game(), {"source": scripted_loop(["w"]), "clock": stepping_clock(16), "wait": wait, "write": write, "restore": false, "max_updates": 4})
+        assert_eq(result.summary.updates, 4, "four ticks")
+        assert_eq(result.state, "UUUU", "the first frame only starts the clock, then one move per tick")
+        assert_eq(len(out), 5, "a frame for the start and then one per move")
+        assert_eq(out[0], "[]", "the first frame has played nothing")
+        assert_eq(len(waits), 5, "a sleep after every frame")
+        assert_true(waits[0] == 16, "the first wait is a whole tick")
+    })
+
+    suite_test(s, "pause holds the game still", || {
+        let out = []
+        let write = |text| {
+            out.push(text)
+        }
+        let result = run(counter_game(), {"mode": "steps", "source": scripted(["p", "w", "p", "s"]), "clock": stepping_clock(20), "write": write, "restore": false, "fast": true})
+        assert_eq(result.state, "D", "the move after resuming; the one while paused was dropped")
+        assert_eq(result.summary.updates, 1, "one update in total")
+    })
+
+    suite_test(s, "the runner restores the screen on the way out", || {
+        let out = []
+        let write = |text| {
+            out.push(text)
+        }
+        let result = run(counter_game(), {"mode": "steps", "source": scripted(["w"]), "clock": stepping_clock(20), "write": write, "restore": true, "screen": true, "fast": true})
+        assert_eq(len(out), 3, "enter, one frame, restore")
+        assert_contains(out[0], conv.chr(27) + "[?1049h", "the alt screen is entered first")
+        assert_eq(out[2], restore_screen(), "and restored last")
+        assert_eq(restore_screen(), conv.chr(27) + "[?25h" + conv.chr(27) + "[?1049l", "show the cursor, leave the alt screen")
+    })
+
+    suite_test(s, "options merge over the defaults", || {
+        let o = options({"tick_ms": 8})
+        assert_eq(o.tick_ms, 8, "the caller wins")
+        assert_eq(o.mode, "animated", "the default stays")
+        assert_eq(o.restore, true, "as do the rest")
+        assert_eq(o.screen, false, "including the screen flag")
+        assert_eq(conv.type_of(o.clock), "function", "and the hooks are callable")
+    })
+}
+
+fn main() {
+    let s = suite_new("src/gameloop.crush", "tests/test_gameloop.crush")
+    register_scheduler(s)
+    register_input(s)
+    register_replay(s)
+    register_runner(s)
+    suite_run(s, "text", "")
+}

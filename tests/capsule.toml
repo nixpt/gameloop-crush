@@ -1,0 +1,25 @@
+[capsule]
+name        = "gameloop-tests"
+version     = "0.1.0"
+description = "Test package for gameloop-crush: the scheduler, key maps, scripted input, replay, and the runner driven by fake clock and write hooks."
+entry       = "test_gameloop.crush"
+language    = "crush"
+category    = "dev-tool"
+
+# The runner's default hooks name the clock and the sleep; the tests replace
+# both with fakes, so nothing here actually reads the time (no `--time` needed).
+[capabilities]
+required = ["time.now_ms", "time.sleep"]
+
+[[dependencies]]
+name = "gameloop"
+path = ".."
+
+[[dependencies]]
+name = "runner"
+path = "../runner"
+
+[[dependencies]]
+name = "crush_test"
+git  = "https://github.com/nixpt/crush-test"
+tag  = "v0.1.1"

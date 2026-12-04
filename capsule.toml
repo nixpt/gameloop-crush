@@ -1,0 +1,11 @@
+[capsule]
+name        = "gameloop"
+version     = "0.1.0"
+description = "A fixed-timestep game loop with replayable input: a pure scheduler, key maps, scripted input sources and a recording, plus a thin runner (clock, sleep, writes, lines) built on hooks."
+entry       = "src/gameloop.crush"
+language    = "crush"
+category    = "library"
+
+[capabilities]
+required = []
+optional = []

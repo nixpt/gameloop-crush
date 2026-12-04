@@ -1,0 +1,20 @@
+# Changelog
+
+## [0.1.0] — 2026-12-03
+
+First release: a fixed-timestep game loop, split into a pure core and a thin
+runner.
+
+- Scheduler: `scheduler`, `with_catchup`, `advance` (updates due, sleep, clock
+  resync after a long stall, backwards clocks ignored), `frame`, `fps`.
+- Input: `wasd`/`hjkl`/`arrows` key maps, `combined`, `parse_command`, and
+  scripted / looping / none input sources with a `done` contract.
+- Games as `{init, update, render}` closures; `step_game`, `render_game`,
+  `init_game`, and `recorder`/`record`/`replay` for deterministic replays.
+- `runner` capsule: `run(game, opts)` with animated and steps modes, pause and
+  quit, a pending input that survives a zero-tick frame, and the screen restore
+  on the way out. Clock, sleep, write and read are hooks, so tests drive it
+  with a fake clock and a write collector.
+- The pure core uses no capabilities (`crush-pkg check` reports none); the
+  runner's clock/io calls are optional grants.
+- 19 tests, all under the default step quota.
