@@ -66,13 +66,14 @@ direction"), `Escape` and `q` quit, `p` pauses.
 There is no `term.read_key` yet (crush-ast#636), but the runner has both input
 contracts and they are tested with fakes:
 
-- `read_line` (always present while reading) blocks until a line arrives, so a
-  frame cannot be drawn while it waits.
+- `read_line`, the default, blocks until a line arrives, so a frame cannot be
+  drawn while it waits.
 - `keys` is a **poll**: every pass of the loop it returns one key name, or a
   non-string (`null`) when nothing was pressed. A polled loop never blocks.
 
 ```crush
-run(game, {"mode": "animated", "keys": || term.key_poll()})
+// "ArrowUp" when a key is waiting, null when nothing was pressed.
+run(game, {"mode": "animated", "keys": key_poll})
 ```
 
 What a `null` poll does depends on the mode:
