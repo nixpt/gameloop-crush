@@ -18,9 +18,10 @@ runner.
 - Games as `{init, update, render}` closures; `step_game`, `render_game`,
   `init_game`, and `recorder`/`record`/`replay` for deterministic replays.
 - `runner` capsule: `run(game, opts)` with animated and steps modes, pause and
-  quit, a pending input that survives a zero-tick frame, and the screen restore
-  on the way out. Clock, sleep, write and read are hooks, so tests drive it
-  with a fake clock and a write collector.
+  quit, a pending input that survives a zero-tick frame, `draw_first` for a
+  game that opens on a start screen (steps mode reads before it draws), and the
+  screen restore on the way out. Clock, sleep, write and read are hooks, so
+  tests drive it with a fake clock and a write collector.
 - The pure core uses no capabilities (`crush-pkg check` reports none); the
   runner's clock/io calls are optional grants.
-- 23 tests, all under the default step quota.
+- 24 tests, all under the default step quota.

@@ -39,7 +39,7 @@ pub fn line_source() {
 }
 
 fn default_opts() {
-    return {"tick_ms": 16, "mode": "animated", "source": none_source(), "key_map": combined([wasd(), arrows()]), "max_updates": 0, "restore": true, "screen": false, "fast": false, "keys": 0, "clock": || time.now_ms(), "wait": |ms| time.sleep(ms), "write": |text| io.write(text)}
+    return {"tick_ms": 16, "mode": "animated", "source": none_source(), "key_map": combined([wasd(), arrows()]), "max_updates": 0, "restore": true, "screen": false, "fast": false, "keys": 0, "draw_first": false, "clock": || time.now_ms(), "wait": |ms| time.sleep(ms), "write": |text| io.write(text)}
 }
 
 fn opt(opts, key, fallback) {
@@ -114,6 +114,12 @@ pub fn run(game, opts) {
     }
 
     let state = init_game(game, o)
+    // A steps run reads before it draws, so a game that opens on a start screen
+    // would never show it. draw_first writes the opening frame once, before the
+    // loop: with a line source the game is drawn as it stands.
+    if o.draw_first {
+        write(render_game(game, state))
+    }
     let s = scheduler(o.tick_ms)
     let rec = recorder()
     let updates = 0

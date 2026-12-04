@@ -222,6 +222,19 @@ fn register_runner(s) {
         assert_eq(result.summary.actions, 3, "and three actions recorded")
     })
 
+    suite_test(s, "draw_first shows the opening frame before any input", || {
+        let out = []
+        let write = |text| {
+            out.push(text)
+        }
+        let cursor = [0]
+        let read = list_reader([], cursor)
+        let result = run(counter_game(), {"mode": "steps", "source": line_source(), "read_line": read, "clock": stepping_clock(20), "write": write, "restore": false, "fast": true, "draw_first": true})
+        assert_eq(result.state, "", "nothing was stepped")
+        assert_eq(len(out), 1, "one frame: the game as it opens")
+        assert_eq(out[0], "[]", "the initial render")
+    })
+
     suite_test(s, "end of input ends the game", || {
         let out = []
         let write = |text| {

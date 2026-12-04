@@ -129,6 +129,7 @@ closures) and options:
 | `restore` | `true` | write the restore sequence on the way out |
 | `screen` | `false` | enter the alt screen and hide the cursor at the start |
 | `fast` | `false` | do not sleep (tests, replays) |
+| `draw_first` | `false` | draw the game as it opens, before any input (a start screen) |
 | `clock`, `wait`, `write`, `read_line`, `keys` | the real `time`/`io` calls | hooks |
 
 `"quit"` and `"pause"` are handled by the runner, not the game. An input waits
