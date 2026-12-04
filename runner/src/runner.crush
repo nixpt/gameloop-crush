@@ -6,8 +6,13 @@
 //   "animated"  advance by the fixed timestep and draw every frame, sleeping
 //               between ticks. Used by an AI or a self-playing game.
 //   "steps"     one input line per update, no sleeping. The only interactive
-//               mode there can be until Crush has single-key input
-//               (crush-ast#636), so every move is a line and Enter.
+//               mode Crush can run without a key source (crush-ast#636), so
+//               every move is a line and Enter.
+//
+// Input is either blocking (a line source, the default) or polled: pass a
+// `keys` function and every frame asks it for one key name, getting a
+// non-string (null) when nothing was pressed. A polled loop never blocks, so
+// frames keep rendering while the player thinks.
 //
 // The hooks in `opts` are closures, which is what makes the runner testable:
 // a test passes a fake clock, a wait that records, and a write that collects
@@ -34,7 +39,7 @@ pub fn line_source() {
 }
 
 fn default_opts() {
-    return {"tick_ms": 16, "mode": "animated", "source": none_source(), "key_map": combined([wasd(), arrows()]), "max_updates": 0, "restore": true, "screen": false, "fast": false, "clock": || time.now_ms(), "wait": |ms| time.sleep(ms), "write": |text| io.write(text)}
+    return {"tick_ms": 16, "mode": "animated", "source": none_source(), "key_map": combined([wasd(), arrows()]), "max_updates": 0, "restore": true, "screen": false, "fast": false, "keys": 0, "clock": || time.now_ms(), "wait": |ms| time.sleep(ms), "write": |text| io.write(text)}
 }
 
 fn opt(opts, key, fallback) {
@@ -66,10 +71,32 @@ fn take_line(src, read_line) {
     return next_input(src)
 }
 
+// One input for this frame. A line source blocks until a line arrives; a key
+// poll never blocks and answers "not ready" when nothing was pressed, which is
+// what lets the loop draw a frame with no input.
+fn read_input(src, read_line, keys, has_keys) {
+    if has_keys {
+        let key = keys()
+        if conv.type_of(key) != "string" {
+            return {"src": src, "line": "", "done": false, "ready": false}
+        }
+        return {"src": src, "line": key, "done": false, "ready": true}
+    }
+    let line = take_line(src, read_line)
+    if line.done {
+        return {"src": line.src, "line": "", "done": true, "ready": false}
+    }
+    return {"src": line.src, "line": line.line, "done": false, "ready": true}
+}
+
 // Run a game. Returns the final state, the scheduler, the recording and a
 // summary; the caller owns the process, the runner only plays.
 pub fn run(game, opts) {
     let o = options(opts)
+    // A poll is a function; the default is 0, so this also holds when a caller
+    // merges its options through options() without supplying one.
+    let keys = opt(o, "keys", 0)
+    let has_keys = conv.type_of(keys) == "function"
     let read_line = opt(o, "read_line", || io.read_line())
     let clock = o.clock
     let wait = o.wait
@@ -101,12 +128,15 @@ pub fn run(game, opts) {
         if max_updates > 0 and updates >= max_updates {
             running = false
         } else {
-            let input = take_line(source, read_line)
+            let input = read_input(source, read_line, keys, has_keys)
             source = input.src
             if input.done {
                 running = false
             } else {
-                let action = parse_command(input.line, key_map)
+                let action = ""
+                if input.ready {
+                    action = parse_command(input.line, key_map)
+                }
                 if action == "quit" {
                     running = false
                 } else if action == "pause" {
@@ -118,32 +148,45 @@ pub fn run(game, opts) {
                     if action != "" {
                         pending = action
                     }
-                    let now = clock()
-                    let tick = advance(s, now)
-                    s = tick.s
-                    let batch = tick.updates
-                    if mode == "steps" and batch == 0 {
-                        batch = 1
-                    }
-                    let due = 0
-                    while due < batch {
-                        let used = ""
-                        if due == 0 {
-                            used = pending
+                    if not input.ready and mode == "steps" {
+                        // Polling in steps mode: no key means no move at all,
+                        // just a wait, or the loop would spin on an idle
+                        // keyboard without ever drawing.
+                        if not busy and o.tick_ms > 0 {
+                            wait(o.tick_ms)
                         }
-                        state = step_game(game, state, used, o.tick_ms)
-                        record(rec, s.ticks, used)
-                        due = due + 1
+                    } else {
+                        let now = clock()
+                        let tick = advance(s, now)
+                        s = tick.s
+                        let batch = tick.updates
+                        if mode == "steps" and batch == 0 {
+                            batch = 1
+                        }
+                        let due = 0
+                        while due < batch {
+                            let used = ""
+                            if due == 0 {
+                                used = pending
+                            }
+                            state = step_game(game, state, used, o.tick_ms)
+                            record(rec, s.ticks, used)
+                            due = due + 1
+                        }
+                        if batch > 0 {
+                            pending = ""
+                        }
+                        updates = updates + batch
+                        s = frame(s)
+                        write(render_game(game, state))
+                        if not busy and tick.sleep_ms > 0 {
+                            wait(tick.sleep_ms)
+                        }
                     }
-                    if batch > 0 {
-                        pending = ""
-                    }
-                    updates = updates + batch
-                    s = frame(s)
-                    write(render_game(game, state))
-                    if not busy and tick.sleep_ms > 0 {
-                        wait(tick.sleep_ms)
-                    }
+                } else if has_keys and not busy and o.tick_ms > 0 {
+                    // Paused with a polled key source: the poll does not
+                    // block, so the loop has to sleep or it would spin.
+                    wait(o.tick_ms)
                 }
             }
         }

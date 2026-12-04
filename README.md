@@ -61,21 +61,32 @@ parse_command("x", wasd())               // "" — nothing to do
 `Enter` repeats (the action `"repeat"`, which a game can treat as "no new
 direction"), `Escape` and `q` quit, `p` pauses.
 
-### When a real key source lands
+### Non-blocking keys
 
-There is no `term.read_key` yet (crush-ast#636), so the runner reads lines. It
-already takes a key source as its `read_line` hook: a function that returns one
-key name per call (no newline; `null` when input ends). The runner trims and
-matches case-insensitively, so browser-style names need no translation. When the
-capability arrives, the whole change is one option:
+There is no `term.read_key` yet (crush-ast#636), but the runner has both input
+contracts and they are tested with fakes:
+
+- `read_line` (always present while reading) blocks until a line arrives, so a
+  frame cannot be drawn while it waits.
+- `keys` is a **poll**: every pass of the loop it returns one key name, or a
+  non-string (`null`) when nothing was pressed. A polled loop never blocks.
 
 ```crush
-run(game, {"mode": "steps", "read_line": || term.read_key(), ...})
+run(game, {"mode": "animated", "keys": || term.key_poll()})
 ```
 
-The hooks it hands the game (a key name in, an action out, one update per key)
-are the same ones the tests drive with a fake reader today, so a game written
-against them needs no changes. Nothing here fakes a keypress in the meantime.
+What a `null` poll does depends on the mode:
+
+- `"animated"`: the frame happens anyway — due ticks run and the game draws, so
+  the screen stays alive while the player decides.
+- `"steps"`: nothing to move, so no update and no draw; the loop waits
+  `tick_ms` and polls again. An idle keyboard costs one sleep per frame, not a
+  spin.
+
+A polled run has no end of input to discover — a terminal is still there when
+nobody is typing — so it stops on a `"quit"` action or `max_updates`. Key names
+are trimmed and matched case-insensitively, so a poll hands over `"ArrowUp"`
+and the key map does the rest.
 
 An **input source** is a map, and `next_input(src)` returns the next line plus
 the source after it:
@@ -111,12 +122,13 @@ closures) and options:
 | `mode` | `"animated"` | `"animated"` follows the clock; `"steps"` runs one update per input line |
 | `tick_ms` | `16` | fixed timestep |
 | `source` | `none_source()` | where lines come from |
+| `keys` | none (blocking line input) | a poll: one key name, or `null` when nothing was pressed |
 | `key_map` | `wasd()` | lines → actions |
 | `max_updates` | `0` (no cap) | stop after this many updates |
 | `restore` | `true` | write the restore sequence on the way out |
 | `screen` | `false` | enter the alt screen and hide the cursor at the start |
 | `fast` | `false` | do not sleep (tests, replays) |
-| `clock`, `wait`, `write`, `read_line` | the real `time`/`io` calls | hooks |
+| `clock`, `wait`, `write`, `read_line`, `keys` | the real `time`/`io` calls | hooks |
 
 `"quit"` and `"pause"` are handled by the runner, not the game. An input waits
 for the next update, so a frame that runs zero ticks does not swallow the key

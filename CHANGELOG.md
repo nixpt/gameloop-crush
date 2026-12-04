@@ -12,7 +12,9 @@ runner.
   the browser-style ones (`Enter`, `Escape`, `ArrowUp`, ...) so a future
   `term.read_key` and `ui.*` can share them; matching ignores case. The runner's
   `read_line` hook already accepts such a key source, so wiring one in later is
-  a single option (tested with a fake key reader).
+  a single option (tested with a fake key reader). A `keys` poll is the
+  non-blocking half: `null` means nothing was pressed, animated mode still
+  steps and draws, and steps mode sleeps a tick instead of spinning.
 - Games as `{init, update, render}` closures; `step_game`, `render_game`,
   `init_game`, and `recorder`/`record`/`replay` for deterministic replays.
 - `runner` capsule: `run(game, opts)` with animated and steps modes, pause and
@@ -21,4 +23,4 @@ runner.
   with a fake clock and a write collector.
 - The pure core uses no capabilities (`crush-pkg check` reports none); the
   runner's clock/io calls are optional grants.
-- 19 tests, all under the default step quota.
+- 23 tests, all under the default step quota.
