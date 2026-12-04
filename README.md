@@ -44,14 +44,22 @@ A clock that goes backwards is ignored, not compensated for.
 
 ## Input
 
-A **key map** is a map from a line to an action. `wasd()`, `hjkl()` and
-`arrows()` (arrows as the words `up`/`down`/`left`/`right`) all name the same
-actions, and `combined([...])` stacks maps with the later one winning.
+A **key map** is a map from a key name to an action. The key names are the
+browser-style ones (`Enter`, `Escape`, `ArrowUp`, `ArrowDown`, `ArrowLeft`,
+`ArrowRight`, single letters) so that a future `term.read_key` and the `ui.*`
+nodes can share one vocabulary with the browser side. `wasd()`, `hjkl()` and
+`arrows()` all name the same actions, and `combined([...])` stacks maps with the
+later one winning.
 
 ```crush
-parse_command("  W ", wasd())     // "up"
-parse_command("x", wasd())        // "" — nothing to do
+parse_command("  W ", wasd())            // "up"
+parse_command("ArrowUp", arrows())       // "up"
+parse_command("escape", wasd())          // "quit" — matching ignores case
+parse_command("x", wasd())               // "" — nothing to do
 ```
+
+`Enter` repeats (the action `"repeat"`, which a game can treat as "no new
+direction"), `Escape` and `q` quit, `p` pauses.
 
 An **input source** is a map, and `next_input(src)` returns the next line plus
 the source after it:
@@ -112,6 +120,16 @@ with Enter. `arrows()` maps arrow *words* because a pasted arrow key is an
 escape sequence, not a line, and `"steps"` mode is the only interactive mode
 there can be until the runtime grows a key source. When it does, a key source
 implements the same `next_input` contract and the loop does not change.
+
+## Buffering
+
+`crush-pkg run` does not flush stdout until a newline or program exit
+(crush-ast `crates/crush-pkg/src/runners.rs`), so a frame written with
+`io.write` and no trailing newline can sit in the buffer while `time.sleep`
+runs. A game's animated frames are cursor moves (a trailing newline would
+scroll the terminal), so run animated modes with `crush run -L <src dirs>`
+until the runtime grows a flush (crush-ast#636); plain frames should end in a
+newline.
 
 ## Tests
 

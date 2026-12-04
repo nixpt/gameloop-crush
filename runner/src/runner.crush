@@ -12,7 +12,7 @@
 // The hooks in `opts` are closures, which is what makes the runner testable:
 // a test passes a fake clock, a wait that records, and a write that collects
 // strings, so run() is deterministic and instant.
-import gameloop { scheduler, with_catchup, advance, frame, next_input, parse_command, record, recorder, init_game, step_game, render_game, summary, none_source, wasd }
+import gameloop { scheduler, with_catchup, advance, frame, next_input, parse_command, record, recorder, init_game, step_game, render_game, summary, none_source, wasd, arrows, combined }
 
 // The sequences a terminal game should restore on the way out.
 pub fn show_cursor() {
@@ -34,7 +34,7 @@ pub fn line_source() {
 }
 
 fn default_opts() {
-    return {"tick_ms": 16, "mode": "animated", "source": none_source(), "key_map": wasd(), "max_updates": 0, "restore": true, "screen": false, "fast": false, "clock": || time.now_ms(), "wait": |ms| time.sleep(ms), "write": |text| io.write(text)}
+    return {"tick_ms": 16, "mode": "animated", "source": none_source(), "key_map": combined([wasd(), arrows()]), "max_updates": 0, "restore": true, "screen": false, "fast": false, "clock": || time.now_ms(), "wait": |ms| time.sleep(ms), "write": |text| io.write(text)}
 }
 
 fn opt(opts, key, fallback) {

@@ -87,18 +87,21 @@ pub fn fps(s) {
 
 // --- key maps --------------------------------------------------------------
 
-// A key map is a map from a line to an action. Anything not in it is ignored.
+// A key map is a map from a key name to an action, and the key names are the
+// browser-style ones crush-gui already uses (Enter, Escape, ArrowUp, ...), so a
+// future key source and a UI can share one vocabulary. Anything not in the map
+// is ignored.
 pub fn wasd() {
-    return {"w": "up", "a": "left", "s": "down", "d": "right", "q": "quit", "p": "pause"}
+    return {"w": "up", "a": "left", "s": "down", "d": "right", "Enter": "repeat", "Escape": "quit", "q": "quit", "p": "pause"}
 }
 
 pub fn hjkl() {
-    return {"k": "up", "h": "left", "j": "down", "l": "right", "q": "quit", "p": "pause"}
+    return {"k": "up", "h": "left", "j": "down", "l": "right", "Enter": "repeat", "Escape": "quit", "q": "quit", "p": "pause"}
 }
 
-// Arrows are words, because a pasted arrow key is an escape, not a line.
+// Arrow keys by their browser-style names, plus Enter and Escape.
 pub fn arrows() {
-    return {"up": "up", "down": "down", "left": "left", "right": "right", "q": "quit", "p": "pause"}
+    return {"ArrowUp": "up", "ArrowDown": "down", "ArrowLeft": "left", "ArrowRight": "right", "Enter": "repeat", "Escape": "quit"}
 }
 
 // Several maps in one; later maps win on a shared key.
@@ -114,16 +117,19 @@ pub fn combined(maps) {
     return out
 }
 
-// The action a line names, or "" when it names nothing. Case and surrounding
-// space do not matter.
+// The action a line names, or "" when it names nothing. Matching ignores case
+// and surrounding space, so "ArrowUp", "arrowup" and "  ARROWUP  " are the
+// same key.
 pub fn parse_command(line, key_map) {
     let key = str.to_lower(str.trim(line))
     if key == "" {
         return ""
     }
     let keys = collections.keys(key_map)
-    if collections.includes(keys, key) == 1 {
-        return key_map[key]
+    for i in 0..len(keys) {
+        if str.to_lower(keys[i]) == key {
+            return key_map[keys[i]]
+        }
     }
     return ""
 }
