@@ -61,6 +61,22 @@ parse_command("x", wasd())               // "" — nothing to do
 `Enter` repeats (the action `"repeat"`, which a game can treat as "no new
 direction"), `Escape` and `q` quit, `p` pauses.
 
+### When a real key source lands
+
+There is no `term.read_key` yet (crush-ast#636), so the runner reads lines. It
+already takes a key source as its `read_line` hook: a function that returns one
+key name per call (no newline; `null` when input ends). The runner trims and
+matches case-insensitively, so browser-style names need no translation. When the
+capability arrives, the whole change is one option:
+
+```crush
+run(game, {"mode": "steps", "read_line": || term.read_key(), ...})
+```
+
+The hooks it hands the game (a key name in, an action out, one update per key)
+are the same ones the tests drive with a fake reader today, so a game written
+against them needs no changes. Nothing here fakes a keypress in the meantime.
+
 An **input source** is a map, and `next_input(src)` returns the next line plus
 the source after it:
 

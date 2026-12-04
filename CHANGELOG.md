@@ -10,7 +10,9 @@ runner.
 - Input: `wasd`/`hjkl`/`arrows` key maps, `combined`, `parse_command`, and
   scripted / looping / none input sources with a `done` contract. Key names are
   the browser-style ones (`Enter`, `Escape`, `ArrowUp`, ...) so a future
-  `term.read_key` and `ui.*` can share them; matching ignores case.
+  `term.read_key` and `ui.*` can share them; matching ignores case. The runner's
+  `read_line` hook already accepts such a key source, so wiring one in later is
+  a single option (tested with a fake key reader).
 - Games as `{init, update, render}` closures; `step_game`, `render_game`,
   `init_game`, and `recorder`/`record`/`replay` for deterministic replays.
 - `runner` capsule: `run(game, opts)` with animated and steps modes, pause and

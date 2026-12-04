@@ -234,6 +234,21 @@ fn register_runner(s) {
         assert_eq(len(out), 1, "and then the reader answered null")
     })
 
+    suite_test(s, "a key source plugs in where a line source does", || {
+        // What term.read_key will hand over once crush-ast#636 lands: one
+        // browser-style key name per call, no newline, null at the end. The
+        // runner trims and matches case-insensitively, so nothing else changes.
+        let out = []
+        let write = |text| {
+            out.push(text)
+        }
+        let cursor = [0]
+        let read = list_reader(["ArrowUp", "d", "escape"], cursor)
+        let result = run(counter_game(), {"mode": "steps", "source": line_source(), "read_line": read, "clock": stepping_clock(20), "write": write, "restore": false, "fast": true})
+        assert_eq(result.state, "UR", "an arrow name, then a letter, then Escape")
+        assert_eq(len(out), 2, "Escape stopped before the third frame")
+    })
+
     suite_test(s, "a quit action stops before the next update", || {
         let out = []
         let write = |text| {
