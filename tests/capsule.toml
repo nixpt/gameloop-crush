@@ -18,6 +18,7 @@ path = ".."
 [[dependencies]]
 name = "runner"
 path = "../runner"
+caps = ["time.now_ms", "time.sleep"]
 
 [[dependencies]]
 name = "crush_test"
