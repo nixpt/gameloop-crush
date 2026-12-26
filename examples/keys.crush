@@ -1,4 +1,5 @@
 // keys — a dot on a 9x5 board, moved by real keys from the terminal.
+// Needs crush-run 0.14 or later (term.read_key, --term); 0.13 cannot parse it.
 //
 //   crush-run run --term --time -L src -L runner/src examples/keys.crush
 //
