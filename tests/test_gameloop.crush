@@ -351,6 +351,38 @@ fn register_runner(s) {
         assert_eq(restore_screen(), conv.chr(27) + "[?25h" + conv.chr(27) + "[?1049l", "show the cursor, leave the alt screen")
     })
 
+    suite_test(s, "raw mode is switched on first and off last", || {
+        let events = []
+        let write = |text| {
+            events.push("write")
+        }
+        let raw = |on| {
+            events.push("raw " + conv.to_str(on))
+        }
+        let cursor = [0]
+        let poll = list_reader(["d", "q"], cursor)
+        let result = run(counter_game(), {"mode": "steps", "keys": poll, "raw": raw, "clock": stepping_clock(20), "write": write, "restore": true, "screen": true, "fast": true})
+        assert_eq(result.state, "R", "the one move")
+        assert_eq(events, ["write", "raw true", "write", "raw false", "write"], "alt screen, raw on, a frame, raw off, restore")
+    })
+
+    suite_test(s, "ctrl+c quits even when the key map does not name it", || {
+        let out = []
+        let write = |text| {
+            out.push(text)
+        }
+        let cursor = [0]
+        let poll = list_reader(["w", "ctrl+c", "w"], cursor)
+        let result = run(counter_game(), {"mode": "steps", "keys": poll, "key_map": {"w": "up"}, "clock": stepping_clock(20), "write": write, "restore": false, "fast": true})
+        assert_eq(result.state, "U", "the move before Ctrl-C, nothing after")
+        assert_eq(len(out), 1, "one frame")
+    })
+
+    suite_test(s, "no raw switch, no raw calls", || {
+        let o = options({})
+        assert_eq(o.raw, 0, "raw is off unless a switch is given")
+    })
+
     suite_test(s, "options merge over the defaults", || {
         let o = options({"tick_ms": 8})
         assert_eq(o.tick_ms, 8, "the caller wins")

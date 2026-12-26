@@ -1,0 +1,73 @@
+// keys — a dot on a 9x5 board, moved by real keys from the terminal.
+//
+//   crush-run run --term --time -L src -L runner/src examples/keys.crush
+//
+// Arrows, WASD or hjkl move; q, Escape or Ctrl-C quit. Keys can be scripted
+// through stdin exactly as a terminal types them:
+//
+//   printf '\033[A\033[Cdq' | crush-run run --term --time -L src -L runner/src examples/keys.crush
+//
+// The last line is "at x,y after n moves". In a terminal the board is drawn in
+// the alternate screen and raw mode is restored on the way out.
+import gameloop { combined, wasd, arrows, hjkl }
+import runner { run, term_keys, term_raw }
+
+fn board(p) {
+    let out = conv.chr(27) + "[H"
+    for y in 0..5 {
+        let row = ""
+        for x in 0..9 {
+            if x == p.x and y == p.y {
+                row = row + "@"
+            } else {
+                row = row + "."
+            }
+        }
+        out = out + row + conv.chr(27) + "[K" + conv.chr(27) + "[1E"
+    }
+    return out + "arrows/wasd/hjkl move, q quits" + conv.chr(27) + "[K"
+}
+
+fn move(p, action) {
+    let x = p.x
+    let y = p.y
+    if action == "up" and y > 0 {
+        y = y - 1
+    } else if action == "down" and y < 4 {
+        y = y + 1
+    } else if action == "left" and x > 0 {
+        x = x - 1
+    } else if action == "right" and x < 8 {
+        x = x + 1
+    }
+    let n = p.n
+    if action != "" {
+        n = n + 1
+    }
+    return {"x": x, "y": y, "n": n}
+}
+
+fn start_pos() {
+    return {"x": 4, "y": 2, "n": 0}
+}
+
+fn main() {
+    let tty = io.is_tty()
+    let game = {
+        "init": |opts| start_pos(),
+        "update": |p, action, dt| move(p, action),
+        "render": |p| board(p)
+    }
+    let opts = {"mode": "steps", "keys": term_keys(), "key_map": combined([wasd(), arrows(), hjkl()]), "draw_first": true}
+    if tty {
+        opts.raw = term_raw()
+        opts.screen = true
+    } else {
+        // Scripted through a pipe: no board, only the answer.
+        opts.write = |text| text
+        opts.restore = false
+    }
+    let result = run(game, opts)
+    let p = result.state
+    print("at " + conv.to_str(p.x) + "," + conv.to_str(p.y) + " after " + conv.to_str(p.n) + " moves")
+}

@@ -61,20 +61,39 @@ parse_command("x", wasd())               // "" — nothing to do
 `Enter` repeats (the action `"repeat"`, which a game can treat as "no new
 direction"), `Escape` and `q` quit, `p` pauses.
 
-### Non-blocking keys
+### Real keys
 
-There is no `term.read_key` yet (crush-ast#636), but the runner has both input
-contracts and they are tested with fakes:
-
-- `read_line`, the default, blocks until a line arrives, so a frame cannot be
-  drawn while it waits.
-- `keys` is a **poll**: every pass of the loop it returns one key name, or a
-  non-string (`null`) when nothing was pressed. A polled loop never blocks.
+Crush 0.14 and later read single keys from the terminal (`term.read_key`, raw
+mode, behind the `--term` grant). The runner hands them over with two hooks:
 
 ```crush
-// "ArrowUp" when a key is waiting, null when nothing was pressed.
-run(game, {"mode": "animated", "keys": key_poll})
+import runner { run, term_keys, term_raw }
+
+run(game, {"keys": term_keys(), "raw": term_raw(), "screen": true})
 ```
+
+- `term_keys()` is a **poll**: every pass of the loop it returns one key name
+  (`"ArrowUp"`, `"a"`, `"Escape"`, `"ctrl+c"`), or `null` when nothing was
+  pressed. A polled loop never blocks.
+- `term_raw()` is the raw-mode switch: the runner turns it on after entering
+  the screen and off before restoring it. In raw mode Ctrl-C is a key, not a
+  signal, so the runner treats `ctrl+c` as quit whatever the key map says.
+- Only a program that imports them needs `--term`; the rest of the runner does
+  not ask for it.
+
+```sh
+crush-run run --term --time -L src -L runner/src examples/keys.crush
+printf '\033[A\033[Cdq' | crush-run run --term --time -L src -L runner/src examples/keys.crush
+```
+
+`examples/keys.crush` moves a dot with arrows, WASD or hjkl. Keys can be
+scripted through stdin exactly as a terminal types them, which is how the tests
+drive it. A script must end with a quit key (`q`, Escape, Ctrl-C): at the end
+of a pipe `term.read_key` answers `null`, the same as "no key yet", so the game
+keeps waiting.
+
+Any other poll works too: `keys` is just a function that returns a key name or
+`null`, which is how the unit tests fake a keyboard.
 
 What a `null` poll does depends on the mode:
 
@@ -123,7 +142,8 @@ closures) and options:
 | `mode` | `"animated"` | `"animated"` follows the clock; `"steps"` runs one update per input line |
 | `tick_ms` | `16` | fixed timestep |
 | `source` | `none_source()` | where lines come from |
-| `keys` | none (blocking line input) | a poll: one key name, or `null` when nothing was pressed |
+| `keys` | none (blocking line input) | a poll: one key name, or `null` when nothing was pressed; `term_keys()` for the terminal |
+| `raw` | none | a raw-mode switch `\|on\|`, on at the start and off on the way out; `term_raw()` for the terminal |
 | `key_map` | `wasd()` | lines → actions |
 | `max_updates` | `0` (no cap) | stop after this many updates |
 | `restore` | `true` | write the restore sequence on the way out |
@@ -140,16 +160,15 @@ On the way out the runner writes `restore_screen()` — show the cursor, leave t
 alternate screen — whenever `restore` is on.
 
 The runner exits when the source is done (a closed stdin, an exhausted script),
-when a `quit` action arrives, or when `max_updates` is reached.
+when a `quit` action (or the key `ctrl+c`) arrives, or when `max_updates` is
+reached.
 
-## The input limit (crush-ast#636)
+## Without --term
 
-Crush 0.13 has no single-key input, no raw mode, no non-blocking read and no
-terminal size. A game therefore either plays itself or reads one line per move,
-with Enter. `arrows()` maps arrow *words* because a pasted arrow key is an
-escape sequence, not a line, and `"steps"` mode is the only interactive mode
-there can be until the runtime grows a key source. When it does, a key source
-implements the same `next_input` contract and the loop does not change.
+On Crush 0.13, or without the `--term` grant, there is no single-key input. A
+game then plays itself or reads one line per move, with Enter (`"steps"` mode
+with a line source); `arrows()` maps arrow *words* for that case. The loop is
+the same either way.
 
 ## Buffering
 
@@ -167,9 +186,10 @@ newline.
 ./run-tests.sh
 ```
 
-Capability audit of the pure core, 19 cases with crush-test v0.1.1 (scheduler
+Capability audit of the pure core, 27 cases with crush-test v0.1.1 (scheduler
 edge cases, key maps, sources, replay, and the runner driven by a fake clock
 and a write collector), and `crush-pkg check` for the core, the runner and the
-tests. Everything runs under the default step quota.
+tests, and real keys: `examples/keys.crush` fed key bytes on stdin through
+`term.read_key` (skipped when `crush-run` has no `--term`).
 
 MIT or Apache-2.0, at your option.
