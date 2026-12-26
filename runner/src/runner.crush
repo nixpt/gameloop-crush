@@ -5,14 +5,21 @@
 //
 //   "animated"  advance by the fixed timestep and draw every frame, sleeping
 //               between ticks. Used by an AI or a self-playing game.
-//   "steps"     one input line per update, no sleeping. The only interactive
-//               mode Crush can run without a key source (crush-ast#636), so
-//               every move is a line and Enter.
+//   "steps"     one update per input (a line, or a key from a poll), no
+//               sleeping.
 //
 // Input is either blocking (a line source, the default) or polled: pass a
 // `keys` function and every frame asks it for one key name, getting a
 // non-string (null) when nothing was pressed. A polled loop never blocks, so
 // frames keep rendering while the player thinks.
+//
+// Real keys come from the terminal (crush-ast 0.14 and later, `--term`):
+//
+//   run(game, {"keys": term_keys(), "raw": term_raw(), "screen": true})
+//
+// term_keys() polls term.read_key; term_raw() switches raw mode, which the
+// runner turns on at the start and off on the way out. Only a program that
+// imports them needs the --term grant.
 //
 // The hooks in `opts` are closures, which is what makes the runner testable:
 // a test passes a fake clock, a wait that records, and a write that collects
@@ -32,6 +39,20 @@ pub fn restore_screen() {
     return show_cursor() + leave_alt_screen()
 }
 
+// A key poll on the terminal: one browser-style key name ("ArrowUp", "a",
+// "Escape", "ctrl+c"), or null when no key is waiting. Never blocks. Needs
+// --term.
+pub fn term_keys() {
+    return || term.read_key(0)
+}
+
+// Raw mode on the terminal, for the `raw` option: keys arrive one at a time,
+// unechoed, and Ctrl-C arrives as the key "ctrl+c" instead of a signal (the
+// runner treats it as quit). Needs --term.
+pub fn term_raw() {
+    return |on| term.raw(on)
+}
+
 // A line source: io.read_line() answers null at end of input, which ends the
 // game the same way an exhausted script does.
 pub fn line_source() {
@@ -39,7 +60,7 @@ pub fn line_source() {
 }
 
 fn default_opts() {
-    return {"tick_ms": 16, "mode": "animated", "source": none_source(), "key_map": combined([wasd(), arrows()]), "max_updates": 0, "restore": true, "screen": false, "fast": false, "keys": 0, "draw_first": false, "clock": || time.now_ms(), "wait": |ms| time.sleep(ms), "write": |text| io.write(text)}
+    return {"tick_ms": 16, "mode": "animated", "source": none_source(), "key_map": combined([wasd(), arrows()]), "max_updates": 0, "restore": true, "screen": false, "fast": false, "keys": 0, "raw": 0, "draw_first": false, "clock": || time.now_ms(), "wait": |ms| time.sleep(ms), "write": |text| io.write(text)}
 }
 
 fn opt(opts, key, fallback) {
@@ -112,6 +133,12 @@ pub fn run(game, opts) {
     if screen_on {
         write(conv.chr(27) + "[?1049h" + conv.chr(27) + "[?25l")
     }
+    // Raw mode, when the caller hands over a switch (term_raw() or a fake).
+    let raw = opt(o, "raw", 0)
+    let has_raw = conv.type_of(raw) == "function"
+    if has_raw {
+        raw(true)
+    }
 
     let state = init_game(game, o)
     // A steps run reads before it draws, so a game that opens on a start screen
@@ -142,6 +169,11 @@ pub fn run(game, opts) {
                 let action = ""
                 if input.ready {
                     action = parse_command(input.line, key_map)
+                    // In raw mode Ctrl-C is a key, not a signal: it always
+                    // quits, whatever the key map says.
+                    if str.to_lower(str.trim(input.line)) == "ctrl+c" {
+                        action = "quit"
+                    }
                 }
                 if action == "quit" {
                     running = false
@@ -198,6 +230,9 @@ pub fn run(game, opts) {
         }
     }
 
+    if has_raw {
+        raw(false)
+    }
     if screen {
         write(restore_screen())
     }
