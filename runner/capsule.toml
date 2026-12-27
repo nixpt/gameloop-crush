@@ -1,7 +1,7 @@
 [capsule]
 name        = "runner"
 version     = "0.1.0"
-description = "The thin half of the gameloop loop: clock, sleep, writes, line input and the final screen restore, all behind hooks so a test can drive it with a fake clock."
+description = "The thin half of the gameloop loop: clock, sleep, writes, line or key input, raw mode and the final screen restore, all behind hooks so a test can drive it with a fake clock."
 entry       = "src/runner.crush"
 language    = "crush"
 category    = "library"
@@ -10,7 +10,7 @@ category    = "library"
 # grants them when it wants the default clock, sleep, writes and line input.
 [capabilities]
 required = []
-optional = ["time.now_ms", "time.sleep", "io.write", "io.read_line"]
+optional = ["time.now_ms", "time.sleep", "io.write", "io.read_line", "term.read_key", "term.raw"]
 
 [[dependencies]]
 name = "gameloop"
