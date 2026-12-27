@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.1.1] - 2026-12-27
+
+- docs(examples): keys.crush needs crush-run 0.14 or later
+- feat(runner): real keys from the terminal: term_keys, term_raw, ctrl+c quits
+
+
 ## [0.1.0] — 2026-12-03
 
 First release: a fixed-timestep game loop, split into a pure core and a thin
